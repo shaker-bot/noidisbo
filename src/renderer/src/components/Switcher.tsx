@@ -1,5 +1,30 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { baseName, dirName, sanitizeName } from '../lib/vault'
+import { CreateIcon, NoteIcon, SearchIcon } from './Icons'
+
+/** The note name with the letters that matched the query marked. */
+function Highlight({ name, query }: { name: string; query: string }) {
+  const q = query.trim().toLowerCase()
+  if (!q) return <>{name}</>
+  const n = name.toLowerCase()
+  const at = n.indexOf(q)
+  if (at >= 0)
+    return (
+      <>
+        {name.slice(0, at)}
+        <mark>{name.slice(at, at + q.length)}</mark>
+        {name.slice(at + q.length)}
+      </>
+    )
+  const out: JSX.Element[] = []
+  let i = 0
+  ;[...name].forEach((ch, k) => {
+    const hit = i < q.length && ch.toLowerCase() === q[i]
+    if (hit) i++
+    out.push(hit ? <mark key={k}>{ch}</mark> : <span key={k}>{ch}</span>)
+  })
+  return <>{out}</>
+}
 
 /** Lower is better; -1 means no match. Substring hits beat scattered-letter hits. */
 function score(name: string, query: string): number {
@@ -53,6 +78,8 @@ export function Switcher({ paths, onOpen, onCreate, onClose }: Props) {
   return (
     <div className="overlay" onMouseDown={onClose}>
       <div className="switcher" onMouseDown={(e) => e.stopPropagation()}>
+        <div className="switcher-field">
+        <SearchIcon />
         <input
           autoFocus
           value={query}
@@ -70,29 +97,53 @@ export function Switcher({ paths, onOpen, onCreate, onClose }: Props) {
               setCursor((c) => Math.max(c - 1, 0))
             }
           }}
+          role="combobox"
+          aria-expanded="true"
+          aria-controls="switcher-list"
+          aria-activedescendant={items[cursor] ? `switcher-${cursor}` : undefined}
         />
-        <div className="switcher-list" ref={list}>
+        </div>
+        <div className="switcher-list" id="switcher-list" role="listbox" ref={list}>
           {items.map((item, i) => (
             <div
               key={item.kind === 'note' ? item.path : '+new'}
-              className={'switcher-item' + (i === cursor ? ' active' : '')}
+              id={`switcher-${i}`}
+              role="option"
+              aria-selected={i === cursor}
+              className={'switcher-item' + (item.kind === 'create' ? ' create' : '') + (i === cursor ? ' active' : '')}
               onMouseEnter={() => setCursor(i)}
               onClick={() => choose(item)}
             >
               {item.kind === 'note' ? (
                 <>
-                  <span>{baseName(item.path)}</span>
-                  <span className="dim">{dirName(item.path)}</span>
+                  <NoteIcon />
+                  <span className="name">
+                    <Highlight name={baseName(item.path)} query={query} />
+                  </span>
+                  <span className="where">{dirName(item.path)}</span>
                 </>
               ) : (
                 <>
-                  <span>Create “{item.name}”</span>
-                  <span className="dim">new note</span>
+                  <CreateIcon />
+                  <span className="name">Create “{item.name}”</span>
+                  <span className="where">New note</span>
                 </>
               )}
             </div>
           ))}
-          {items.length === 0 && <div className="switcher-item dim">No notes</div>}
+          {items.length === 0 && <div className="switcher-item none">No notes in this folder yet. Type a name to create one.</div>}
+        </div>
+        <div className="switcher-foot" aria-hidden="true">
+          <span>
+            <kbd>↑</kbd>
+            <kbd>↓</kbd> Move
+          </span>
+          <span>
+            <kbd>↵</kbd> {items[cursor]?.kind === 'create' ? 'Create' : 'Open'}
+          </span>
+          <span>
+            <kbd>esc</kbd> Close
+          </span>
         </div>
       </div>
     </div>

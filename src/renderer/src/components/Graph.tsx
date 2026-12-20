@@ -22,6 +22,7 @@ const radius = (n: Node): number => 4 + Math.sqrt(n.degree) * 1.6
 
 export function Graph({ index, active, onOpen }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const readoutRef = useRef<HTMLDivElement>(null)
   const nodes = useRef<Map<string, Node>>(new Map())
   const edges = useRef<[Node, Node][]>([])
   const neighbours = useRef<Map<string, Set<string>>>(new Map())
@@ -92,6 +93,33 @@ export function Graph({ index, active, onOpen }: Props) {
     let hover: Node | null = null
     let drag: { node: Node | null; startX: number; startY: number; moved: boolean } | null = null
     let frame = 0
+    let shown = ''
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
+
+    // The readout names the note under the pointer, or the open note, with its connection count.
+    const readout = (): void => {
+      const el = readoutRef.current
+      if (!el) return
+      const n = hover ?? (activeRef.current ? nodes.current.get(activeRef.current) ?? null : null)
+      const key = n ? `${n.id}\n${n.degree}\n${n === hover}` : ''
+      if (key === shown) return
+      shown = key
+      el.replaceChildren()
+      if (!n) return
+      const dot = document.createElement('span')
+      dot.className = 'node-dot' + (n.id === activeRef.current ? ' current' : '')
+      const name = document.createElement('b')
+      name.textContent = n.name
+      const count = document.createElement('span')
+      count.textContent = n.degree === 0 ? 'no links' : n.degree === 1 ? '1 connection' : `${n.degree} connections`
+      el.append(dot, name, count)
+      if (n !== hover) {
+        const tag = document.createElement('span')
+        tag.className = 'dim'
+        tag.textContent = 'open now'
+        el.append(tag)
+      }
+    }
 
     const resize = (): void => {
       const dpr = window.devicePixelRatio || 1
@@ -173,51 +201,91 @@ export function Graph({ index, active, onOpen }: Props) {
 
     const draw = (): void => {
       const css = getComputedStyle(canvas)
-      const ink = css.getPropertyValue('--ink').trim()
-      const faint = css.getPropertyValue('--line-strong').trim()
-      const muted = css.getPropertyValue('--muted').trim()
-      const accent = css.getPropertyValue('--accent').trim()
+      const v = (name: string): string => css.getPropertyValue(name).trim()
+      const ink = v('--ink')
+      const ground = v('--paper')
+      const edge = v('--graph-edge')
+      const node = v('--graph-node')
+      const orphan = v('--graph-orphan')
+      const label = v('--graph-label')
+      const accent = v('--accent')
+      const font = v('--ui')
       const dpr = window.devicePixelRatio || 1
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       ctx.clearRect(0, 0, width, height)
       ctx.translate(width / 2 + view.x, height / 2 + view.y)
       ctx.scale(view.k, view.k)
+      const px = 1 / view.k // one screen pixel in world units
 
       const focus = hover?.id ?? null
+      const current = activeRef.current
       const near = focus ? neighbours.current.get(focus) : undefined
       const lit = (id: string): boolean => !focus || id === focus || !!near?.has(id)
 
-      ctx.lineWidth = 1 / view.k
+      // Edges: quiet by default; the hovered note's edges carry the accent.
       for (const [p, q] of edges.current) {
         const on = focus !== null && (p.id === focus || q.id === focus)
-        ctx.strokeStyle = on ? accent : faint
-        ctx.globalAlpha = focus && !on ? 0.25 : 1
+        ctx.strokeStyle = on ? accent : edge
+        ctx.lineWidth = (on ? 1.5 : 1) * px
+        ctx.globalAlpha = focus && !on ? 0.3 : 1
         ctx.beginPath()
         ctx.moveTo(p.x, p.y)
         ctx.lineTo(q.x, q.y)
         ctx.stroke()
       }
-      ctx.font = `${12 / view.k}px -apple-system, "Segoe UI", sans-serif`
-      ctx.textAlign = 'center'
-      ctx.textBaseline = 'top'
-      for (const n of nodes.current.values()) {
-        const on = lit(n.id)
-        const special = n.id === activeRef.current || n.id === focus
-        ctx.globalAlpha = on ? 1 : 0.2
-        ctx.fillStyle = special ? accent : n.degree === 0 ? muted : ink
+
+      // Nodes, each cut out of the edges by a ring of the ground colour.
+      const all = [...nodes.current.values()]
+      for (const n of all) {
+        const r = radius(n)
+        const isFocus = n.id === focus
+        const isCurrent = n.id === current
+        ctx.globalAlpha = lit(n.id) ? 1 : 0.22
         ctx.beginPath()
-        ctx.arc(n.x, n.y, radius(n), 0, Math.PI * 2)
+        ctx.arc(n.x, n.y, r + 2 * px, 0, Math.PI * 2)
+        ctx.fillStyle = ground
         ctx.fill()
-        if (view.k > 0.55 || special || (focus && on)) {
-          ctx.fillStyle = special ? accent : muted
-          ctx.fillText(n.name, n.x, n.y + radius(n) + 4 / view.k)
+        ctx.beginPath()
+        ctx.arc(n.x, n.y, r, 0, Math.PI * 2)
+        ctx.fillStyle = isCurrent ? accent : isFocus ? ink : n.degree === 0 ? orphan : node
+        ctx.fill()
+        if (isCurrent || isFocus) {
+          ctx.beginPath()
+          ctx.arc(n.x, n.y, r + 4 * px, 0, Math.PI * 2)
+          ctx.strokeStyle = accent
+          ctx.lineWidth = 1.5 * px
+          ctx.globalAlpha = isFocus ? 1 : 0.55
+          ctx.stroke()
         }
       }
+
+      // Labels with a halo of the ground colour so they stay readable over edges.
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'top'
+      ctx.lineJoin = 'round'
+      for (const n of all) {
+        const isFocus = n.id === focus
+        const isCurrent = n.id === current
+        const special = isFocus || isCurrent
+        const on = lit(n.id)
+        if (!(view.k > 0.55 || special || (focus && on))) continue
+        ctx.font = `${special ? 600 : 400} ${12 * px}px ${font}`
+        const y = n.y + radius(n) + 6 * px
+        ctx.globalAlpha = on ? 1 : 0.3
+        ctx.strokeStyle = ground
+        ctx.lineWidth = 4 * px
+        ctx.strokeText(n.name, n.x, y)
+        ctx.fillStyle = isFocus ? ink : isCurrent ? accent : focus && on ? ink : label
+        ctx.fillText(n.name, n.x, y)
+      }
       ctx.globalAlpha = 1
+      readout()
     }
 
     const loop = (): void => {
-      step()
+      // With reduced motion the layout settles before it is shown, so nothing drifts.
+      if (reduced.matches) for (let i = 0; i < 400 && alpha.current >= 0.004; i++) step()
+      else step()
       draw()
       frame = requestAnimationFrame(loop)
     }
@@ -281,5 +349,10 @@ export function Graph({ index, active, onOpen }: Props) {
     }
   }, [])
 
-  return <canvas className="graph" ref={canvasRef} aria-label="Graph of notes and the links between them" />
+  return (
+    <div className="graph-wrap">
+      <canvas className="graph" ref={canvasRef} aria-label="Graph of notes and the links between them" />
+      <div className="graph-readout" ref={readoutRef} aria-live="polite" />
+    </div>
+  )
 }

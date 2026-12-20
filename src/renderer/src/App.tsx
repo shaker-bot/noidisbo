@@ -5,11 +5,13 @@ import { Reader } from './components/Reader'
 import { FileTree } from './components/FileTree'
 import { Graph } from './components/Graph'
 import { Switcher } from './components/Switcher'
+import { DayIcon, FolderIcon, GraphIcon, NewFolderIcon, NewNoteIcon, SearchIcon } from './components/Icons'
 import {
   baseName,
   buildIndex,
   dirName,
   joinPath,
+  linkLabel,
   linkTarget,
   linkingLines,
   rewriteLinks,
@@ -35,6 +37,29 @@ function savedTheme(): Theme {
     return 'dark'
   }
 }
+
+const LINK_IN_LINE = /\[\[([^[\]\n]+?)\]\]/g
+
+/** One line of a backlinking note, tidied for reading, with the link that points here marked. */
+function Context({ line, here }: { line: string; here: (target: string) => boolean }) {
+  const text = line.replace(/^(?:#{1,6}\s+|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+|>\s*)/, '')
+  const parts: JSX.Element[] = []
+  let last = 0
+  for (const m of text.matchAll(LINK_IN_LINE)) {
+    if (m.index! > last) parts.push(<span key={last}>{text.slice(last, m.index)}</span>)
+    const inner = m[1]
+    parts.push(
+      <span key={m.index} className={here(linkTarget(inner)) ? 'here' : 'other'}>
+        {linkLabel(inner)}
+      </span>
+    )
+    last = m.index! + m[0].length
+  }
+  if (last < text.length) parts.push(<span key={last}>{text.slice(last)}</span>)
+  return <div className="backlink-context">{parts}</div>
+}
+
+const plural = (n: number, one: string, many = one + 's'): string => `${n} ${n === 1 ? one : many}`
 
 const today = (): string => {
   const d = new Date()
@@ -392,6 +417,20 @@ export function App() {
     }))
   }, [active, index, notes])
 
+  const graphStats = useMemo(() => {
+    const seen = new Set<string>()
+    const linked = new Set<string>()
+    for (const [from, outs] of index.outgoing) {
+      for (const to of outs) {
+        if (from === to || !index.metas.has(to)) continue
+        seen.add(from < to ? `${from}\n${to}` : `${to}\n${from}`)
+        linked.add(from)
+        linked.add(to)
+      }
+    }
+    return { links: seen.size, orphans: index.metas.size - linked.size }
+  }, [index])
+
   const jumpToHeading = (line: number, nth: number): void => {
     if (mode !== 'read') editor.current?.scrollToLine(line)
     else document.querySelectorAll('.reader h1, .reader h2, .reader h3, .reader h4, .reader h5, .reader h6')[nth]?.scrollIntoView({ block: 'start' })
@@ -409,8 +448,10 @@ export function App() {
               watch the connections build up.
             </p>
             <button className="primary" onClick={pickVault}>
+              <FolderIcon />
               Open a folder
             </button>
+            <p className="welcome-note">Any folder works. Existing .md files show up as notes.</p>
             {error && <p className="error">{error}</p>}
           </div>
         )}
@@ -424,13 +465,17 @@ export function App() {
     <div className="app">
       <header className="titlebar">
         <span className="vault-name" title={root}>
-          {root.split(/[\\/]/).pop()}
+          <FolderIcon />
+          <span>{root.split(/[\\/]/).pop()}</span>
         </span>
         <div className="titlebar-actions">
           <button onClick={() => setSwitcher(true)} title="Find or create a note (Cmd+O)">
+            <SearchIcon />
             Find
+            <kbd>⌘O</kbd>
           </button>
           <button onClick={() => void createNote(today())} title="Open today's note">
+            <DayIcon />
             Today
           </button>
           <button
@@ -442,24 +487,36 @@ export function App() {
             }}
             title="Graph view (Cmd+G)"
           >
+            <GraphIcon />
             Graph
+            <kbd>⌘G</kbd>
           </button>
+          <span className="sep" aria-hidden="true" />
           <button
+            className="theme-btn"
             onClick={() => setTheme(THEMES[(THEMES.findIndex((t) => t.id === theme) + 1) % THEMES.length].id)}
             title="Switch theme"
           >
+            <span className="swatch" aria-hidden="true" />
             Theme: {THEMES.find((t) => t.id === theme)?.label}
           </button>
         </div>
       </header>
 
       <aside className="sidebar">
-        <nav className="tabs">
-          {(['files', 'search', 'tags'] as const).map((tab) => (
-            <button key={tab} className={sideTab === tab ? 'on' : ''} onClick={() => setSideTab(tab)}>
-              {tab[0].toUpperCase() + tab.slice(1)}
-            </button>
-          ))}
+        <div className="side-head">
+          <nav className="tabs">
+            {(['files', 'search', 'tags'] as const).map((tab) => (
+              <button
+                key={tab}
+                className={sideTab === tab ? 'on' : ''}
+                aria-pressed={sideTab === tab}
+                onClick={() => setSideTab(tab)}
+              >
+                {tab[0].toUpperCase() + tab.slice(1)}
+              </button>
+            ))}
+          </nav>
           <button
             className="tab-action"
             title="New folder"
@@ -469,7 +526,7 @@ export function App() {
               void newFolder('').then(setRenamingDir)
             }}
           >
-            ▢
+            <NewFolderIcon />
           </button>
           <button
             className="tab-action"
@@ -477,9 +534,9 @@ export function App() {
             aria-label="New note"
             onClick={() => void createNote('Untitled', dirName(active ?? ''), '', true)}
           >
-            +
+            <NewNoteIcon />
           </button>
-        </nav>
+        </div>
         <div className="sidebar-body">
           {sideTab === 'files' && (
             <FileTree
@@ -529,6 +586,7 @@ export function App() {
             ))}
         </div>
         <button className="vault-switch" onClick={pickVault}>
+          <FolderIcon />
           Open another folder…
         </button>
       </aside>
@@ -539,6 +597,7 @@ export function App() {
         ) : active !== null && content !== undefined ? (
           <div className="note">
             <div className="note-head">
+              <div className="note-head-row">
               <input
                 key={active}
                 className="note-title"
@@ -577,6 +636,23 @@ export function App() {
                   Read
                 </button>
               </div>
+              </div>
+              <div className="note-meta">
+                {dirName(active) && (
+                  <>
+                    <span>{dirName(active).split('/').join(' / ')}</span>
+                    <span className="dot" aria-hidden="true" />
+                  </>
+                )}
+                <span>
+                  <b>{backlinks.length}</b> {backlinks.length === 1 ? 'backlink' : 'backlinks'}
+                </span>
+                <span className="dot" aria-hidden="true" />
+                <span>
+                  links to <b>{index.outgoing.get(active)?.size ?? 0}</b>{' '}
+                  {(index.outgoing.get(active)?.size ?? 0) === 1 ? 'note' : 'notes'}
+                </span>
+              </div>
             </div>
             <div className="note-body">
               {mode !== 'read' ? (
@@ -596,8 +672,21 @@ export function App() {
           </div>
         ) : (
           <div className="blank">
-            <p>No note open.</p>
-            <p className="dim">Cmd+O to find a note · Cmd+N to write a new one</p>
+            <h2>No note open</h2>
+            <ul className="hint-list">
+              <li>
+                <span>Find a note</span>
+                <kbd>⌘O</kbd>
+              </li>
+              <li>
+                <span>Write a new note</span>
+                <kbd>⌘N</kbd>
+              </li>
+              <li>
+                <span>See how notes connect</span>
+                <kbd>⌘G</kbd>
+              </li>
+            </ul>
           </div>
         )}
       </main>
@@ -605,38 +694,88 @@ export function App() {
       <aside className="panel">
         {view === 'note' && active !== null && meta && (
           <>
-            <h2>Backlinks</h2>
-            {backlinks.length === 0 && <p className="empty">Nothing links here yet.</p>}
-            {backlinks.map((b) => (
-              <div key={b.path} className="backlink" onClick={() => openNote(b.path)}>
-                <div className="result-name">{baseName(b.path)}</div>
-                {b.lines.slice(0, 3).map((line, i) => (
-                  <div key={i} className="result-snippet">
-                    {line}
+            <section className="panel-section" aria-label="Backlinks">
+              <div className="panel-head">
+                <h2>Backlinks</h2>
+                <span className="count">{backlinks.length}</span>
+              </div>
+              {backlinks.length === 0 && <p className="empty">No other note links here yet.</p>}
+              {backlinks.map((b) => (
+                <div key={b.path} className="backlink" onClick={() => openNote(b.path)} title={b.path}>
+                  <div className="backlink-title">
+                    <span className="backlink-name">{baseName(b.path)}</span>
+                    {dirName(b.path) && <span className="backlink-dir">{dirName(b.path)}</span>}
+                    {b.lines.length > 1 && <span className="count">{b.lines.length}</span>}
                   </div>
-                ))}
+                  {b.lines.slice(0, 3).map((line, i) => (
+                    <Context key={i} line={line} here={(t) => index.resolve(t, b.path) === active} />
+                  ))}
+                  {b.lines.length > 3 && <div className="backlink-more">{plural(b.lines.length - 3, 'more line')}</div>}
+                </div>
+              ))}
+            </section>
+            <section className="panel-section" aria-label="Outline">
+              <div className="panel-head">
+                <h2>Outline</h2>
+                <span className="count">{meta.headings.length}</span>
               </div>
-            ))}
-            <h2>Outline</h2>
-            {meta.headings.length === 0 && <p className="empty">No headings.</p>}
-            {meta.headings.map((h, i) => (
-              <div
-                key={h.line}
-                className="row outline"
-                style={{ paddingLeft: 10 + (h.level - 1) * 12 }}
-                onClick={() => jumpToHeading(h.line, i)}
-              >
-                <span className="row-label">{h.text}</span>
-              </div>
-            ))}
+              {meta.headings.length === 0 && <p className="empty">This note has no headings.</p>}
+              {meta.headings.map((h, i) => (
+                <div
+                  key={h.line}
+                  className="row outline"
+                  style={{ paddingLeft: 8 + (h.level - 1) * 12 }}
+                  onClick={() => jumpToHeading(h.line, i)}
+                >
+                  <span className="level">H{h.level}</span>
+                  <span className="row-label">{h.text}</span>
+                </div>
+              ))}
+            </section>
           </>
         )}
         {view === 'graph' && (
           <>
-            <h2>Graph</h2>
-            <p className="empty">
-              {index.metas.size} notes. Drag to move, scroll to zoom, click a dot to open its note.
-            </p>
+            <section className="panel-section" aria-label="Graph">
+              <div className="panel-head">
+                <h2>Graph</h2>
+              </div>
+              <dl className="facts">
+                <dt>Notes</dt>
+                <dd>{index.metas.size}</dd>
+                <dt>Links</dt>
+                <dd>{graphStats.links}</dd>
+                <dt>Notes without links</dt>
+                <dd>{graphStats.orphans}</dd>
+              </dl>
+            </section>
+            <section className="panel-section" aria-label="Using the graph">
+              <div className="panel-head">
+                <h2>Using the graph</h2>
+              </div>
+              <ul className="hint-list">
+                <li>
+                  <span>Open a note</span>
+                  <span>Click its dot</span>
+                </li>
+                <li>
+                  <span>Move a note</span>
+                  <span>Drag its dot</span>
+                </li>
+                <li>
+                  <span>Pan</span>
+                  <span>Drag the background</span>
+                </li>
+                <li>
+                  <span>Zoom</span>
+                  <span>Scroll</span>
+                </li>
+                <li>
+                  <span>Back to the note</span>
+                  <kbd>⌘G</kbd>
+                </li>
+              </ul>
+            </section>
           </>
         )}
       </aside>
